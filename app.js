@@ -8,10 +8,26 @@ const byId = Object.fromEntries(QUESTIONS.map(q => [q.id, q]));
 
 // ---------- saved progress ----------
 const EMPTY = { xp: 0, bestCombo: 0, days: 0, lastDay: "", seen: {}, wrong: {}, badges: [], type: "mcq", length: "10" };
-let state = { ...structuredClone(EMPTY), ...load() };
+let state = clean(load());
 
 function load() {
-  try { return JSON.parse(localStorage.getItem("devops-quiz")) || {}; } catch { return {}; }
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("devops-quiz")); } catch { /* start fresh */ }
+  // progress brought over from the double-clicked index.html (see moveLink), used only when there is none here
+  const moved = location.hash.match(/^#progress=(.+)/);
+  if (moved) {
+    history.replaceState(null, "", location.pathname);
+    try { if (!Object.keys(saved?.seen || {}).length) saved = JSON.parse(decodeURIComponent(moved[1])); } catch { /* broken link */ }
+  }
+  return saved || {};
+}
+function clean(s) {
+  const numbers = (o, max) => Object.fromEntries(Object.entries(o || {}).filter(([id, n]) => byId[id] && n >= 0 && n <= max).map(([id, n]) => [id, Number(n)]));
+  return {
+    xp: Number(s.xp) || 0, bestCombo: Number(s.bestCombo) || 0, days: Number(s.days) || 0, lastDay: String(s.lastDay || ""),
+    seen: numbers(s.seen, 1), wrong: numbers(s.wrong, RIGHT_TO_CLEAR),
+    badges: Array.isArray(s.badges) ? s.badges.map(String) : [], type: s.type || EMPTY.type, length: s.length || EMPTY.length,
+  };
 }
 function save() {
   try { localStorage.setItem("devops-quiz", JSON.stringify(state)); } catch { /* private mode: play without saving */ }
@@ -67,6 +83,34 @@ function showStats() {
     ${quiz ? `<span>Combo <b>${quiz.combo}</b></span>` : ""}`;
 }
 
+// ---------- AI (only when started with server.js) ----------
+let ai = null; // name of the AI, or null when there is none
+
+async function callAi(action, data) {
+  const res = await fetch(`/api/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
+    .catch(() => { throw new Error("The quiz server is not running. Start it again."); });
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error);
+  return result;
+}
+const moveLink = () => `http://localhost:8137/#progress=${encodeURIComponent(JSON.stringify(state))}`;
+
+// Runs an AI request from a button and shows waiting and error messages below it.
+async function withAi(button, action, data, onResult) {
+  const note = document.getElementById("aiNote");
+  button.disabled = true;
+  note.textContent = `${ai} is reading this. It can take up to a minute.`;
+  try {
+    const result = await callAi(action, data);
+    if (!button.isConnected) return; // the user moved on
+    note.textContent = "";
+    onResult(result);
+  } catch (e) {
+    if (button.isConnected) note.textContent = `That did not work: ${e.message}`;
+  }
+  button.disabled = false;
+}
+
 // ---------- home ----------
 let quiz = null;
 
@@ -95,8 +139,16 @@ function home() {
     <h3>Your mistakes</h3>
     ${toReview
       ? `<p>${plural(toReview, "question")} to repeat. Each one leaves this list after ${RIGHT_TO_CLEAR} correct answers.</p>
-         <button class="primary" id="review">Repeat my mistakes</button>`
+         <div class="row"><button class="primary" id="review">Repeat my mistakes</button>
+         ${ai ? `<button id="study">Ask ${ai} what to study</button>` : ""}</div>
+         <div aria-live="polite"><p class="muted" id="aiNote"></p><div id="tips"></div></div>`
       : `<p class="muted">Nothing to repeat. Questions you get wrong will be collected here.</p>`}
+
+    <h3>AI grading</h3>
+    ${ai ? `<p class="muted">On. ${ai} can check your answers to open questions.</p>`
+      : location.protocol === "file:"
+        ? `<p class="muted">Off. Run start.bat, then <a href="${escapeHtml(moveLink())}">open the version with AI</a>. Your progress comes along.</p>`
+        : `<p class="muted">Off. Setup steps are in README.md.</p>`}
 
     <h3>Badges</h3>
     <ul class="badges">${BADGES.map(([name, how]) => state.badges.includes(name)
@@ -109,6 +161,9 @@ function home() {
   }
   app.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => startTheme(b.dataset.theme));
   on("review", () => start(shuffle(mistakes())));
+  on("study", e => withAi(e.target, "study", { ids: mistakes().map(q => q.id) }, ({ tips }) => {
+    document.getElementById("tips").innerHTML = `<div class="box"><strong>What to study next</strong><ul>${tips.map(t => `<li>${fmt(t)}</li>`).join("")}</ul></div>`;
+  }));
   on("reset", () => {
     if (!confirm("Delete your XP, badges and mistakes list?")) return;
     state = structuredClone(EMPTY);
@@ -147,11 +202,18 @@ function ask() {
       ? options.map((o, i) => `<button class="option"><span class="key">${i + 1}</span><span>${fmt(o)}</span></button>`).join("")
       : `${q.bullets.length ? `<ul>${q.bullets.map(b => `<li>${fmt(b)}</li>`).join("")}</ul>` : ""}
          <textarea id="answer" aria-label="Your answer" placeholder="Write your answer, then compare it with the model answer"></textarea>
-         <p><button class="primary" id="reveal">Show model answer</button></p>`}
+         <div class="row">${ai ? `<button class="primary" id="check">Check with ${ai}</button>` : ""}
+           <button ${ai ? "" : 'class="primary"'} id="reveal">Show model answer</button></div>
+         <p class="muted" id="aiNote" aria-live="polite"></p>`}
     <div id="feedback" aria-live="polite"></div>`);
   on("quit", home);
   app.querySelectorAll(".option").forEach((b, i) => b.onclick = () => answerMcq(q, options, i));
   on("reveal", () => reveal(q));
+  on("check", e => {
+    const answer = document.getElementById("answer").value;
+    if (!answer.trim()) { document.getElementById("aiNote").textContent = "Write an answer first."; return; }
+    withAi(e.target, "grade", { id: q.id, answer }, result => reveal(q, result));
+  });
 }
 
 function answerMcq(q, options, picked) {
@@ -164,21 +226,24 @@ function answerMcq(q, options, picked) {
   grade(q, right, fmt(q.why));
 }
 
-function reveal(q) {
+function reveal(q, result) {
+  const passed = !result || result.score >= 3;
   document.getElementById("reveal").parentElement.remove();
   const box = document.getElementById("feedback");
   box.innerHTML = `
+    ${result ? `<div class="box"><strong>${ai}: ${result.score} of 4 points</strong><p>${fmt(result.feedback)}</p></div>` : ""}
     <div class="box"><strong>Model answer</strong>
       ${q.rubric.map(([label, text]) => `<p>${label ? `<strong>${fmt(label)}:</strong> ` : ""}${fmt(text)}</p>`).join("")}</div>
-    <p>How did you do?</p>
-    <div class="row"><button class="primary" id="gotIt">I got it right</button><button id="missedIt">I missed it</button></div>`;
+    <p>${result ? "Do you agree? You decide how it counts." : "How did you do?"}</p>
+    <div class="row"><button ${passed ? 'class="primary"' : ""} id="gotIt">I got it right</button>
+      <button ${passed ? "" : 'class="primary"'} id="missedIt">I missed it</button></div>`;
   const finish = right => {
     box.querySelectorAll(":scope > p, :scope > .row").forEach(e => e.remove());
     grade(q, right, "");
   };
   on("gotIt", () => finish(true));
   on("missedIt", () => finish(false));
-  document.getElementById("gotIt").focus({ preventScroll: true });
+  document.getElementById(passed ? "gotIt" : "missedIt").focus({ preventScroll: true });
 }
 
 function grade(q, right, why) {
@@ -251,3 +316,9 @@ document.addEventListener("keydown", e => {
 });
 
 home();
+if (location.protocol !== "file:") {
+  fetch("/api/status").then(r => r.json()).then(s => {
+    ai = s.ai;
+    if (document.getElementById("type")) home();
+  }).catch(() => { /* no server: the quiz works without AI */ });
+}
