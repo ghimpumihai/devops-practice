@@ -4,9 +4,9 @@ A quiz for the DevOps: Cloud Automation course. It runs on your own computer.
 
 - 218 questions, multiple choice and open
 - Themes: Docker, Kubernetes, Helm, Cloud & IaC, Observability, CI/CD
-- Wrong answers come back until you get them right
+- Each question comes up once per quiz; the ones you miss are saved so you can repeat them later
 - XP, levels, daily streaks and badges, saved in your browser
-- Optional: an AI grades your open answers and tells you what to study
+- Optional: an AI checks your open answers point by point and tells you what to study
 
 ## Without AI
 
@@ -31,7 +31,7 @@ On Windows you can double-click `start.bat` to start with Claude. For another AI
 
 ### Claude
 
-No API key needed. Grading counts toward your Claude plan's limits.
+No API key needed. Grading uses Haiku on low effort and counts toward your Claude plan's limits.
 
 1. Install Claude Code: [setup guide](https://code.claude.com/docs/en/setup)
 2. Run `claude` once and sign in.
@@ -86,7 +86,7 @@ If you see `deactivated_workspace`, Codex is signed in to a ChatGPT workspace th
 - **Keep keys private.** Set them only in the terminal. Never write a key in these files or commit it.
 - **What is sent:** your answer and the question go to the AI you chose. "What to study" sends the questions you got wrong.
 - **The AI can be wrong.** You always see the model answer and decide how the question counts.
-- **Another model:** set `AI_MODEL` before starting, for example `$env:AI_MODEL = "opus"` with Claude. Use this if a default model is retired.
+- **Another model:** set `AI_MODEL` before starting, for example `$env:AI_MODEL = "sonnet"` with Claude. Use this if a default model is retired.
 - **Another port:** set `PORT` before starting.
 - **Moving your progress:** progress is saved separately for the double-clicked page and the AI version. To bring it along, start the server on the default port, open `index.html` by double-clicking, and use the link under "AI grading".
 

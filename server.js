@@ -12,8 +12,8 @@ const WINDOWS = process.platform === "win32";
 
 // "command": uses the tool's own login. "url": needs an API key in the environment.
 const PROVIDERS = {
-  claude: { name: "Claude", model: "sonnet",
-    command: m => `claude -p --model ${m} --tools "" --strict-mcp-config --no-session-persistence` },
+  claude: { name: "Claude", model: "haiku",
+    command: m => `claude -p --model ${m} --effort low --tools "" --strict-mcp-config --no-session-persistence` },
   chatgpt: { name: "ChatGPT", model: "",
     command: m => `codex exec --sandbox read-only --skip-git-repo-check --ephemeral ${m ? `-m ${m} ` : ""}-` },
   gemini: { name: "Gemini", model: "gemini-3.8-flash", key: "GEMINI_API_KEY",
@@ -88,17 +88,24 @@ QUESTION: ${q.title}: ${q.q}
 ${q.bullets.join("\n")}
 
 MODEL ANSWER:
-${q.rubric.map(([label, text]) => `- ${label}: ${text}`).join("\n")}
+${q.rubric.map(([label, text], i) => `${i + 1}. ${label}: ${text}`).join("\n")}
 
 STUDENT ANSWER:
 """
 ${answer}
 """
 
-Reply with only this JSON: {"score": number from 0 to 4 in steps of 0.5, "feedback": "2-3 short, simple sentences to the student: what was right, what was missing or wrong"}`));
+Reply with only this JSON:
+{"points": [exactly ${q.rubric.length} items, one per numbered point of the model answer, in order: {"verdict": "full", "partial" or "missing", "note": "one short sentence: what the student got wrong or left out. Empty if full"}],
+ "score": number from 0 to 4 in steps of 0.5, matching the verdicts,
+ "feedback": "1-2 short, simple sentences to the student summing up how it went"}`));
   const score = Number(result.score);
   if (!Number.isFinite(score)) throw new Error(`${ai.name} did not return a score. Try again.`);
-  return { score: Math.min(4, Math.max(0, score)), feedback: String(result.feedback || "") };
+  // Point-by-point marks are shown only when they line up with the model answer.
+  const points = Array.isArray(result.points) && result.points.length === q.rubric.length
+    && result.points.every(p => ["full", "partial", "missing"].includes(p?.verdict))
+    ? result.points.map(p => ({ verdict: p.verdict, note: String(p.note || "") })) : [];
+  return { score: Math.min(4, Math.max(0, score)), feedback: String(result.feedback || ""), points };
 }
 
 async function study({ ids }) {
